@@ -1,11 +1,15 @@
 import AMQPClient
 import Logging
+import ServiceLifecycle
 
 /// Default interval at which to poll a connection when using `waitForConnection()` or
 /// when monitoring the connection in `RetyingConnection`.
 ///
 /// This defaults to `250ms` and is the default polling interval for all connections,
 /// but can be customized per-connection to increase responsiveness or reduce CPU usage.
+/// `BasicConnection` and `RetryingConnection` wait on connection events instead of
+/// polling while connected; this interval is the fallback used by the protocol default
+/// `waitForConnection()` implementation.
 public let defaultConnectionPollingInterval = Duration.milliseconds(250)
 
 /// Abstraction for a high-level connection to RabbitMQ.
@@ -40,17 +44,23 @@ public protocol Connection: Sendable {
 
 extension Connection {
     public func waitForConnection(timeout: Duration) async {
+        if await isConnected {
+            return
+        }
+
         let start = ContinuousClock().now
-        while !Task.isCancelledOrShuttingDown {
-            if await isConnected {
-                break
-            }
+        await cancelWhenGracefulShutdown {
+            while !Task.isCancelled {
+                if await isConnected {
+                    break
+                }
 
-            if ContinuousClock().now - start >= timeout {
-                break
-            }
+                if ContinuousClock().now - start >= timeout {
+                    break
+                }
 
-            await gracefulCancellableDelay(connectionPollingInterval)
+                try? await Task.sleep(for: connectionPollingInterval)
+            }
         }
     }
 }

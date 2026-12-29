@@ -41,6 +41,10 @@ public actor BasicConnection: Connection {
     private var reconfiguring = false
     private let channelSemaphore = AsyncSemaphore(value: 1)
 
+    private var nextConnectWaiterID: UInt64 = 0
+    private var connectWaiters: [UInt64: CheckedContinuation<Void, Never>] = [:]
+    private var cancelledConnectWaiterIDs: Set<UInt64> = []
+
     /// Create a `BasicConnection` instance.
     ///
     /// - Parameters:
@@ -94,6 +98,7 @@ public actor BasicConnection: Connection {
             )
         )
         logger.info("Connected to broker")
+        resumeConnectWaiters()
     }
 
     /// Reconfigure this connection to RabbitMQ.
@@ -142,9 +147,18 @@ public actor BasicConnection: Connection {
             return nil
         }
 
+        // Fast path: reuse an already-open channel without taking the semaphore.
+        if let channel = self.channel, channel.isOpen {
+            return channel
+        }
+
         // Ensure that only one task can open the channel at a time
         await channelSemaphore.wait()
         defer { channelSemaphore.signal() }
+
+        guard isConnected else {
+            return nil
+        }
 
         // We're connected, let's reuse the channel
         guard let channel = self.channel, channel.isOpen else {
@@ -153,6 +167,32 @@ public actor BasicConnection: Connection {
             return self.channel!
         }
         return channel
+    }
+
+    /// Wait until this connection is established or `timeout` elapses.
+    ///
+    /// Waiters are resumed from `connect()` instead of polling `isConnected`.
+    public func waitForConnection(timeout: Duration) async {
+        if isConnected || timeout <= .zero {
+            return
+        }
+
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.waitUntilConnected() }
+            group.addTask {
+                await cancelWhenGracefulShutdown {
+                    try? await Task.sleep(for: timeout)
+                }
+            }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
+    /// Suspend until the current broker connection closes, or return immediately if disconnected.
+    func waitUntilDisconnected() async {
+        guard let connection else { return }
+        await waitForNIOFutureCancellable(connection.closeFuture)
     }
 
     /// Close connection to RabbitMQ.
@@ -167,5 +207,45 @@ public actor BasicConnection: Connection {
         logger.info("Closing connection...", metadata: ["url": .string(url)])
         try? await connection?.close()
         try? await channel?.close()
+        self.channel = nil
+    }
+
+    private func waitUntilConnected() async {
+        if isConnected { return }
+        let id = nextConnectWaiterID
+        nextConnectWaiterID &+= 1
+
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                Task { await self.addConnectWaiter(id: id, continuation) }
+            }
+        } onCancel: {
+            Task { await self.cancelConnectWaiter(id: id) }
+        }
+    }
+
+    private func addConnectWaiter(id: UInt64, _ continuation: CheckedContinuation<Void, Never>) async {
+        if isConnected || cancelledConnectWaiterIDs.remove(id) != nil {
+            continuation.resume()
+            return
+        }
+        connectWaiters[id] = continuation
+    }
+
+    private func cancelConnectWaiter(id: UInt64) async {
+        if let continuation = connectWaiters.removeValue(forKey: id) {
+            continuation.resume()
+        } else {
+            cancelledConnectWaiterIDs.insert(id)
+        }
+    }
+
+    private func resumeConnectWaiters() {
+        let waiters = connectWaiters
+        connectWaiters.removeAll()
+        cancelledConnectWaiterIDs.removeAll()
+        for continuation in waiters.values {
+            continuation.resume()
+        }
     }
 }
