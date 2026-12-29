@@ -51,7 +51,9 @@ public struct Publisher: Sendable {
         _ data: ByteBuffer, routingKey: String = ""
     ) async throws -> AMQPResponse.Channel.Basic.Published {
         let response = try await connection.performPublish(configuration, data, routingKey: routingKey)
-        logger.trace("Published message", metadata: ["response": .string("\(response)")])
+        if logger.logLevel <= .trace {
+            logger.trace("Published message", metadata: ["response": .string("\(response)")])
+        }
         return response
     }
 
