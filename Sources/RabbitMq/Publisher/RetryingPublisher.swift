@@ -7,16 +7,19 @@ struct RetryingPublisher: Sendable {
     let configuration: PublisherConfiguration
     let retryInterval: Duration
     let logger: Logger
+    let channelCache: PublishChannelCache
 
     init(
         _ connection: Connection,
         _ configuration: PublisherConfiguration,
-        _ retryInterval: Duration
+        _ retryInterval: Duration,
+        _ channelCache: PublishChannelCache
     ) {
         self.connection = connection
         self.configuration = configuration
         self.retryInterval = retryInterval
         self.logger = connection.logger.withMetadata(["exchangeName": .string(configuration.exchangeName)])
+        self.channelCache = channelCache
     }
 
     @discardableResult func publish(
@@ -27,7 +30,9 @@ struct RetryingPublisher: Sendable {
             metadata: ["exchangeName": .string(configuration.exchangeName)],
             retryInterval: retryInterval
         ) {
-            let response = try await connection.performPublish(configuration, data, routingKey: routingKey)
+            let response = try await performCachedPublish(
+                connection, configuration, channelCache, data, routingKey: routingKey, logger: logger
+            )
             if logger.logLevel <= .trace {
                 logger.trace("Published message", metadata: ["response": .string("\(response)")])
             }
