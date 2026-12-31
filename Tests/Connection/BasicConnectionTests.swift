@@ -18,6 +18,16 @@ extension ConnectionTests {
         }
 
         @Test
+        func waitUntilDisconnectedReturnsAfterClose() async throws {
+            try await withBasicConnection(logger: logger) { connection in
+                let waiter = Task { await connection.waitUntilDisconnected() }
+                await connection.close()
+                await waiter.value
+                #expect(await !connection.isConnected)
+            }
+        }
+
+        @Test
         func repeatedCalls() async throws {
             // This will connect, getChannel, and close twice
             try await withBasicConnection(logger: logger) { connection in

@@ -16,6 +16,7 @@ public struct Publisher: Sendable {
     let connection: Connection
     let configuration: PublisherConfiguration
     let logger: Logger
+    let channelCache: PublishChannelCache
 
     /// Create the publisher. If the default parameters are used, this publishes to the default exchange on the broker.
     ///
@@ -37,6 +38,7 @@ public struct Publisher: Sendable {
             publisherOptions: publisherOptions
         )
         self.logger = connection.logger.withMetadata(["exchangeName": .string(configuration.exchangeName)])
+        self.channelCache = PublishChannelCache()
     }
 
     /// Publish a message to the broker (no retries).
@@ -50,8 +52,12 @@ public struct Publisher: Sendable {
     @discardableResult public func publish(
         _ data: ByteBuffer, routingKey: String = ""
     ) async throws -> AMQPResponse.Channel.Basic.Published {
-        let response = try await connection.performPublish(configuration, data, routingKey: routingKey)
-        logger.trace("Published message", metadata: ["response": .string("\(response)")])
+        let response = try await performCachedPublish(
+            connection, configuration, channelCache, data, routingKey: routingKey, logger: logger
+        )
+        if logger.logLevel <= .trace {
+            logger.trace("Published message", metadata: ["response": .string("\(response)")])
+        }
         return response
     }
 
@@ -85,7 +91,7 @@ public struct Publisher: Sendable {
     @discardableResult public func retryingPublish(
         _ data: ByteBuffer, routingKey: String = "", retryInterval: Duration = defaultRetryInterval
     ) async throws -> AMQPResponse.Channel.Basic.Published? {
-        return try await RetryingPublisher(connection, configuration, retryInterval).publish(
+        return try await RetryingPublisher(connection, configuration, retryInterval, channelCache).publish(
             data, routingKey: routingKey
         )
     }

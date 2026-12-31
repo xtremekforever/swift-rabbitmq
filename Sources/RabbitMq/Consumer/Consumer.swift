@@ -65,7 +65,9 @@ public struct Consumer: Sendable {
         let consumeStream = try await connection.performConsume(configuration)
         return .init(
             consumeStream.compactMap { message in
-                logger.trace("Consumed message", metadata: ["delivery": .string("\(message)")])
+                if logger.logLevel <= .trace {
+                    logger.trace("Consumed message", metadata: ["delivery": .string("\(message)")])
+                }
                 return String(buffer: message.body)
             }
         )
@@ -81,7 +83,9 @@ public struct Consumer: Sendable {
         let consumeStream = try await connection.performConsume(configuration)
         return .init(
             consumeStream.compactMap { message in
-                logger.trace("Consumed message", metadata: ["delivery": .string("\(message)")])
+                if logger.logLevel <= .trace {
+                    logger.trace("Consumed message", metadata: ["delivery": .string("\(message)")])
+                }
                 return message.body
             }
         )

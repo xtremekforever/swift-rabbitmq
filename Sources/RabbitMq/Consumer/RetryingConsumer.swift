@@ -47,7 +47,9 @@ struct RetryingConsumer: Sendable {
 
             // Consume sequence and add to AsyncChannel
             for try await message in consumeStream {
-                logger.trace("Consumed message", metadata: ["delivery": .string("\(message)")])
+                if logger.logLevel <= .trace {
+                    logger.trace("Consumed message", metadata: ["delivery": .string("\(message)")])
+                }
                 await consumeChannel.send(message)
             }
 

@@ -33,12 +33,13 @@ public let defaultRetryInterval = Duration.seconds(30)
 
     // Wait for connection, timeout after retryInterval
     await connection.waitForConnection(timeout: retryInterval)
+    let logger = connection.logger.withMetadata(metadata)
 
     while !Task.isCancelledOrShuttingDown {
-        let logger = connection.logger.withMetadata(metadata)
-
         do {
-            logger.trace("Starting body for operation \"\(operationName)\"...")
+            if logger.logLevel <= .trace {
+                logger.trace("Starting body for operation \"\(operationName)\"...")
+            }
             if let result = try await body(), !(result is Void) {
                 return result
             }
@@ -68,10 +69,12 @@ public let defaultRetryInterval = Duration.seconds(30)
 
         // Exit on cancellation or shutdown
         if !Task.isCancelledOrShuttingDown {
-            logger.trace(
-                "Will retry operation \"\(operationName)\" after interval...",
-                metadata: ["retryInterval": .stringConvertible(retryInterval)]
-            )
+            if logger.logLevel <= .trace {
+                logger.trace(
+                    "Will retry operation \"\(operationName)\" after interval...",
+                    metadata: ["retryInterval": .stringConvertible(retryInterval)]
+                )
+            }
             try await Task.sleep(for: retryInterval)
         }
     }

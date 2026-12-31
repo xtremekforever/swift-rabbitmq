@@ -89,27 +89,53 @@ public actor RetryingConnection: Connection, Service {
     /// Method to connect to RabbitMQ and provide connection recovery and monitoring.
     ///
     /// Uses the configured `reconnectionInterval` to restore connection to the broker
-    /// after failing to connect or losing connection. The connection will be monitored
-    /// using the `connectionPollingInterval`.
+    /// after failing to connect or losing connection. While connected, this waits on the
+    /// broker close future instead of polling at `connectionPollingInterval`.
     ///
     /// This task supports graceful shutdown for easy integration into for applications
     /// that use `ServiceLifecycle`.
     ///
     public func run() async {
+        await cancelWhenGracefulShutdown {
+            await self.monitorConnection()
+        }
+
+        // Close connection at the end
+        await self.basicConnection.close()
+    }
+
+    public func waitForConnection(timeout: Duration) async {
+        await basicConnection.waitForConnection(timeout: timeout)
+    }
+
+    /// Open or get a channel instance for the current connection.
+    ///
+    /// If the channel already exists it will be returned. If not, a new channel will be
+    /// opened. This method is protected from actor reentrancy to ensure that multiple
+    /// channels are not created by multiple concurrent tasks.
+    ///
+    /// - Throws: `AMQPConnectionError` if unable to connect.
+    /// - Returns: `AMQPChannel` if the channel could be opened or already exists. `nil` otherwise.
+    public func getChannel() async throws -> AMQPChannel? {
+        return try await basicConnection.getChannel()
+    }
+
+    private func monitorConnection() async {
         var lastConnectionAttempt: ContinuousClock.Instant? = nil
 
-        // Monitor connection, reconnect if needed
-        while !Task.isCancelledOrShuttingDown {
-            // Ignore if connected
+        while !Task.isCancelled {
+            // While connected, sleep until the broker drops us instead of polling.
             if await basicConnection.isConnected {
-                await gracefulCancellableDelay(connectionPollingInterval)
+                await basicConnection.waitUntilDisconnected()
                 continue
             }
 
             // Wait until reconnection interval if we had a previous attempt
             if let lastConnectionAttempt {
-                if ContinuousClock().now - lastConnectionAttempt < reconnectionInterval {
-                    await gracefulCancellableDelay(connectionPollingInterval)
+                let elapsed = ContinuousClock().now - lastConnectionAttempt
+                if elapsed < reconnectionInterval {
+                    try? await Task.sleep(for: reconnectionInterval - elapsed)
+                    if Task.isCancelled { break }
                     continue
                 }
             }
@@ -128,20 +154,5 @@ public actor RetryingConnection: Connection, Service {
             }
             connectionAttempts += 1
         }
-
-        // Close connection at the end
-        await self.basicConnection.close()
-    }
-
-    /// Open or get a channel instance for the current connection.
-    ///
-    /// If the channel already exists it will be returned. If not, a new channel will be
-    /// opened. This method is protected from actor reentrancy to ensure that multiple
-    /// channels are not created by multiple concurrent tasks.
-    ///
-    /// - Throws: `AMQPConnectionError` if unable to connect.
-    /// - Returns: `AMQPChannel` if the channel could be opened or already exists. `nil` otherwise.
-    public func getChannel() async throws -> AMQPChannel? {
-        return try await basicConnection.getChannel()
     }
 }

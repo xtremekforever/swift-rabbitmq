@@ -1,18 +1,26 @@
 import AMQPClient
+import Logging
 import NIOCore
 
 extension Connection {
     func performPublish(
         _ configuration: PublisherConfiguration, _ buffer: ByteBuffer, routingKey: String = ""
     ) async throws -> AMQPResponse.Channel.Basic.Published {
-        guard let channel = try await getChannel() else {
-            throw AMQPConnectionError.connectionClosed(replyCode: nil, replyText: nil)
-        }
+        return try await performCachedPublish(
+            self, configuration, nil, buffer, routingKey: routingKey, logger: logger
+        )
+    }
+}
 
-        // Declare exchange (only if exchangeName is not empty)
-        try await channel.exchangeDeclare(configuration.exchangeName, configuration.exchangeOptions, logger)
-
-        // Publish the message
+func performCachedPublish(
+    _ connection: Connection,
+    _ configuration: PublisherConfiguration,
+    _ cache: PublishChannelCache?,
+    _ buffer: ByteBuffer,
+    routingKey: String,
+    logger: Logger
+) async throws -> AMQPResponse.Channel.Basic.Published {
+    if let cache, let channel = cache.readyChannel() {
         return try await channel.publish(
             buffer,
             configuration.exchangeName,
@@ -21,4 +29,22 @@ extension Connection {
             logger
         )
     }
+
+    guard let channel = try await connection.getChannel() else {
+        throw AMQPConnectionError.connectionClosed(replyCode: nil, replyText: nil)
+    }
+
+    let needsDeclare = cache?.storeAndNeedsDeclare(channel) ?? true
+    if needsDeclare {
+        try await channel.exchangeDeclare(configuration.exchangeName, configuration.exchangeOptions, logger)
+        cache?.markDeclared()
+    }
+
+    return try await channel.publish(
+        buffer,
+        configuration.exchangeName,
+        routingKey,
+        configuration.publisherOptions,
+        logger
+    )
 }

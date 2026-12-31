@@ -61,6 +61,26 @@ struct PublisherTests {
     }
 
     @Test
+    func publishesManyMessagesWithoutRedeclaringPath() async throws {
+        try await withConnectedPublisher(#function) { publisher in
+            for i in 0..<50 {
+                try await publisher.publish("message-\(i)")
+            }
+        }
+    }
+
+    @Test
+    func republishesAfterReconnect() async throws {
+        try await withBasicConnection(logger: logger) { connection in
+            let publisher = Publisher(connection, #function)
+            try await publisher.publish("before-reconnect")
+            await connection.close()
+            try await connection.connect()
+            try await publisher.publish("after-reconnect")
+        }
+    }
+
+    @Test
     func retryingPublishBuffer() async throws {
         try await withConnectedPublisher(#function) { publisher in
             // Arrange

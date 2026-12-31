@@ -13,10 +13,12 @@ extension AMQPChannel {
             return
         }
 
-        logger.trace(
-            "Declaring exchange...",
-            metadata: ["exchangeName": .string(exchangeName), "options": .string("\(exchangeOptions)")]
-        )
+        if logger.logLevel <= .trace {
+            logger.trace(
+                "Declaring exchange...",
+                metadata: ["exchangeName": .string(exchangeName), "options": .string("\(exchangeOptions)")]
+            )
+        }
         try await exchangeDeclare(
             name: exchangeName,
             type: exchangeOptions.type.rawValue,
@@ -38,10 +40,12 @@ extension AMQPChannel {
             return
         }
 
-        logger.trace(
-            "Declaring queue...",
-            metadata: ["queueName": .string(queueName), "options": .string("\(queueOptions)")]
-        )
+        if logger.logLevel <= .trace {
+            logger.trace(
+                "Declaring queue...",
+                metadata: ["queueName": .string(queueName), "options": .string("\(queueOptions)")]
+            )
+        }
         try await queueDeclare(
             name: queueName,
             passive: queueOptions.passive,
@@ -64,14 +68,16 @@ extension AMQPChannel {
             return
         }
 
-        logger.trace(
-            "Binding queue to exchange",
-            metadata: [
-                "queueName": .string(queueName),
-                "exchangeName": .string(exchangeName),
-                "options": .string("\(bindingOptions)"),
-            ]
-        )
+        if logger.logLevel <= .trace {
+            logger.trace(
+                "Binding queue to exchange",
+                metadata: [
+                    "queueName": .string(queueName),
+                    "exchangeName": .string(exchangeName),
+                    "options": .string("\(bindingOptions)"),
+                ]
+            )
+        }
         try await queueBind(
             queue: queueName,
             exchange: exchangeName,
@@ -85,7 +91,9 @@ extension AMQPChannel {
         _ consumerOptions: ConsumerOptions,
         _ logger: Logger
     ) async throws -> AMQPSequence<AMQPClient.AMQPResponse.Channel.Message.Delivery> {
-        logger.trace("Consuming messages from queue...", metadata: ["queueName": .string(queueName)])
+        if logger.logLevel <= .trace {
+            logger.trace("Consuming messages from queue...", metadata: ["queueName": .string(queueName)])
+        }
         return try await basicConsume(
             queue: queueName,
             consumerTag: consumerOptions.consumerTag,
@@ -102,7 +110,9 @@ extension AMQPChannel {
         _ publisherOptions: PublisherOptions,
         _ logger: Logger
     ) async throws -> AMQPResponse.Channel.Basic.Published {
-        logger.trace("Publishing message to exchange...", metadata: ["exchangeName": .string(exchangeName)])
+        if logger.logLevel <= .trace {
+            logger.trace("Publishing message to exchange...", metadata: ["exchangeName": .string(exchangeName)])
+        }
         return try await basicPublish(
             from: data,
             exchange: exchangeName,
